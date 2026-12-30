@@ -80,7 +80,7 @@ Qualification steps:
 No production tag, device support, real-time latency/allocation claim until relevant
 actual receipts. Separate backend and OS platform qualification.
 
-Dependency contract: exact public MediaDevices9a021a215c1fdf8f62587f57bd18a16006e601a3
+Dependency contract: exact public MediaDevicesb6382d4ef02edff874bf79375434615fb938dcb7
 (source c28fbfc5), readonly classes; no old compiler compatibility. The benchmark allocates
 fixture AudioBlock classes within the measured region, so controller-only allocation must
 be separately instrumented with preconstructed input descriptors.

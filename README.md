@@ -28,7 +28,7 @@ discovery or permission prompt.
   No concurrent/lock-free claim.
 
 Public development source/test checkpoint. MediaDevices exact lock commit
-9a021a215c1fdf8f62587f57bd18a16006e601a3. Qualified official Wang execution pending. No tag. Real OS typed CWANG=0 output provider and
+b6382d4ef02edff874bf79375434615fb938dcb7. Qualified official Wang execution pending. No tag. Real OS typed CWANG=0 output provider and
 latency/default-switch evidence are a separate phase, not simulated proof.
 
 Readiness/counter/consent getters are local controller snapshots, not a live authority
