@@ -49,3 +49,7 @@ wide/reference value structs. This controller reconstructs its own exact session
 and format descriptors; Offer checks and copies caller-owned bytes, never retains the
 borrowed AudioBlock. Exact latest Wang 1.0.11 qualification required; no older language
 compatibility path.
+
+Required toolchain: adjacent wang-toolchain.toml (Wang 1.0.11/v1.0.11).
+Externally enforced hosted qualification metadata; no current native compiler-manifest
+enforcement claim and no prefilled unverified release checksum.

@@ -8,3 +8,5 @@
 - Update English/Chinese README and skill with exact actual receipts; distinguish source-level no explicit hot allocation from measured real-time allocation or OS qualification.
 
 Use latest official Wang only; no backport of removed syntax or older compatibility fallback.
+
+- Adjacent wang-toolchain.toml declares exact required latest official Wang 1.0.11/v1.0.11 for external hosted qualification. Verify actual published release and checksum; compiler-native enforcement is a future feature, no old compiler fallback or invented release digest.
