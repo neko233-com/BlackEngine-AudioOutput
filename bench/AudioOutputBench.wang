@@ -1,0 +1,39 @@
+import "../src/AudioOutput.wang" as AudioOutput;
+import MediaDevices;
+fn Sort(samples:List<int64>){
+    for i in 1..samples.Len(){
+        const value=samples.Get(i);var at=i;
+        while(at>0&&samples.Get(at-1)>value){samples.Set(at,samples.Get(at-1));at-=1;}
+        samples.Set(at,value);
+    }
+}
+fn Run(capacity:int32,owner:int64){
+    const device=new MediaDevices.DeviceIdentity{Provider:"mock-bench",Identifier:"output",Generation:1};
+    const registry=MediaDevices.CreateMockDeviceRegistry(owner,device,3);const lease=registry.Grant();
+    const format=new MediaDevices.AudioFormat{SampleRate:48000,Channels:2,SampleFormat:1,FramesPerBlock:480,ByteCount:1920};
+    const controller=AudioOutput.OpenSelected(registry,lease,device,format,capacity,capacity*1920);
+    Assert(controller.Ready()&&controller.Start(registry));
+    const pcm=Bytes.New(1920);const out=Bytes.New(1920);const timings:List<int64> = List.New();
+    for i in 0..64{timings.Push(0);}
+    var seq:int64=0;
+    for j in 0..32{
+        seq+=1;
+        const block=new MediaDevices.AudioBlock{Format:format,TimestampNanoseconds:seq*10000000,Sequence:seq,Bytes:pcm};
+        Assert(controller.Offer(registry,block));AssertEq(controller.RenderInto(registry,out),1);
+    }
+    for sample in 0..64{
+        const start=Time.NowUs();
+        for j in 0..32{
+            seq+=1;
+            const block=new MediaDevices.AudioBlock{Format:format,TimestampNanoseconds:seq*10000000,Sequence:seq,Bytes:pcm};
+            Assert(controller.Offer(registry,block));AssertEq(controller.RenderInto(registry,out),1);
+        }
+        const stop=Time.NowUs();Assert(stop>=start);timings.Set(sample,stop-start);
+    }
+    AssertEq(controller.Accepted(),2080);AssertEq(controller.Rendered(),2080);AssertEq(controller.Underruns(),0);AssertEq(controller.FullRefusals(),0);
+    AssertEq(controller.HighWaterBlocks(),1);AssertEq(controller.RingBytes(),capacity*1920);Sort(timings);
+    Io.Println("output capacity="+ToString(capacity)+" frames=480 samples=64 blocks_per_batch=32 operations_per_block=2");
+    Io.Println("batch_us p50="+ToString(timings.Get(31))+" p95="+ToString(timings.Get(60))+" p99="+ToString(timings.Get(63)));
+    Assert(controller.Close(registry));
+}
+fn main(){Run(4,9201);Run(256,9202);}

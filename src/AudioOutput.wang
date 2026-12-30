@@ -29,6 +29,7 @@ pub class OutputController{
     private capacity:int32;
     private head:int32;
     private used:int32;
+    private highWater:int32;
     private draining:bool;
     private lastOfferedTime:int64;
     private lastOfferedSequence:int64;
@@ -67,6 +68,9 @@ pub class OutputController{
     pub fn Selection()->int32{return self.selection;}
     pub fn BlockBytes()->int32{return self.blockBytes;}
     pub fn BufferedBlocks()->int32{return self.used;}
+    pub fn CapacityBlocks()->int32{return self.capacity;}
+    pub fn RingBytes()->int32{return self.pcm.Len();}
+    pub fn HighWaterBlocks()->int32{return self.highWater;}
     pub fn Accepted()->int64{return self.accepted;}
     pub fn Rendered()->int64{return self.rendered;}
     pub fn Underruns()->int64{return self.underruns;}
@@ -108,7 +112,7 @@ pub class OutputController{
         const slot=(self.head+self.used)%self.capacity;
         if(!Binary.copy(self.pcm,slot*self.blockBytes,block.Bytes,0,self.blockBytes)){return false;}
         self.timestamps.Set(slot,block.TimestampNanoseconds);self.sequences.Set(slot,block.Sequence);
-        self.used+=1;self.lastOfferedTime=block.TimestampNanoseconds;self.lastOfferedSequence=block.Sequence;
+        self.used+=1;if(self.used>self.highWater){self.highWater=self.used;}self.lastOfferedTime=block.TimestampNanoseconds;self.lastOfferedSequence=block.Sequence;
         self.accepted=inc(self.accepted);return true;
     }
     pub fn BeginDrain(registry:MediaDevices.MockDeviceRegistry)->bool{
@@ -139,7 +143,7 @@ fn make(session:MediaDevices.DeviceSession,format:MediaDevices.AudioFormat,selec
     for i in 0..capacity{ts.Push(-1);seq.Push(0);}
     const ownedSession=new MediaDevices.DeviceSession{Owner:session.Owner,Device:new MediaDevices.DeviceIdentity{Provider:session.Device.Provider,Identifier:session.Device.Identifier,Generation:session.Device.Generation},Serial:session.Serial,State:session.State};
     const ownedFormat=new MediaDevices.AudioFormat{SampleRate:format.SampleRate,Channels:format.Channels,SampleFormat:format.SampleFormat,FramesPerBlock:format.FramesPerBlock,ByteCount:format.ByteCount};
-    return new OutputController{session:ownedSession,format:ownedFormat,ready:failure=="",failure:failure,selection:selection,pcm:Bytes.New(size),timestamps:ts,sequences:seq,blockBytes:format.ByteCount as int32,capacity:capacity,head:0,used:0,draining:false,lastOfferedTime:-1,lastOfferedSequence:0,renderedTime:-1,renderedSequence:0,accepted:0,rendered:0,underruns:0,full:0,rejected:0};
+    return new OutputController{session:ownedSession,format:ownedFormat,ready:failure=="",failure:failure,selection:selection,pcm:Bytes.New(size),timestamps:ts,sequences:seq,blockBytes:format.ByteCount as int32,capacity:capacity,head:0,used:0,highWater:0,draining:false,lastOfferedTime:-1,lastOfferedSequence:0,renderedTime:-1,renderedSequence:0,accepted:0,rendered:0,underruns:0,full:0,rejected:0};
 }
 fn invalid(reason:string)->OutputController{
     const empty=new MediaDevices.AudioFormat{SampleRate:0,Channels:0,SampleFormat:0,FramesPerBlock:0,ByteCount:0};

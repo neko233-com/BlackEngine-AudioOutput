@@ -1,8 +1,10 @@
 # BlackEngine-AudioOutput agent guidance
 
 - Load [the package skill](.agents/skills/blackengine-audiooutput/SKILL.md).
-- Public MIT development checkpoint, separate from BlackEngine core and other media packages. Owner policy: BlackEngine-* Public, be-* default Private; never change existing visibility without explicit owner direction. Independent SemVer, no tags before actual qualification. Preserve exact MediaDevices v3 lock at 24c23a4da590147d5b7b30aed601d0f12dae8fc9; materialize without update and verify lock bytes unchanged. Do not publish unverified binaries or claim runtime proof from source-only checkpoint.
+- Public MIT development checkpoint, separate from BlackEngine core and other media packages. Owner policy: BlackEngine-* Public, be-* default Private; never change existing visibility without explicit owner direction. Independent SemVer, no tags before actual qualification. Preserve exact MediaDevices v3 lock at 9a021a215c1fdf8f62587f57bd18a16006e601a3; materialize without update and verify lock bytes unchanged. Do not publish unverified binaries or claim runtime proof from source-only checkpoint.
 - Current canonical Wang syntax, PascalCase public names/import aliases, strict ownership, owner-side mutation and CWANG=0. No raw Ptr/dynamic C provider, no external user toolchain, no hidden legacy adapter.
 - Synthetic isolated fixtures only; no microphone/speaker/device activation, real permission prompts, real media or user data. Never treat mock lease descriptors as OS authorization.
 - Prefer genuinely free standard public hosted runners for affected tests once official Wang is qualified. No routine user-machine compile/test or paid/larger runner. Bound logs/artifacts, no full engine sweep.
 - Update English/Chinese README and skill with exact actual receipts; distinguish source-level no explicit hot allocation from measured real-time allocation or OS qualification.
+
+Use latest official Wang only; no backport of removed syntax or older compatibility fallback.
