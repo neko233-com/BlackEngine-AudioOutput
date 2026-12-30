@@ -36,7 +36,7 @@ check. Every effect independently checks the owner registry. The controller poli
 requires strictly increasing timestamps (shared registry allows nondecreasing).
 The checked-in v3 dependency pin is authored from the exact public source/schema;
 materialize it without update and verify lock bytes unchanged on qualification.
-Exact corrected source has passed [official Wang 1.0.11 Mac ARM64 scoped qualification](docs/Official1011.md): strict ownership and Source/WBC/native 4/4 each. Other targets, benchmark and physical devices remain separate.
+Exact corrected source has passed [official Wang 1.0.11 Mac ARM64 scoped qualification](docs/Official1011.md): strict ownership and Source/WBC/native 4/4 each. Corrected Linux x64 independently passed strict and 4/4 in each mode on the exact same source. Other targets, benchmark and physical devices remain separate.
 
 Performance checkpoint: FIFO already has O(1) queue-index updates, no queue shifts.
 Each accepted or rendered block copies exact PCM bytes and retired blocks are wiped.

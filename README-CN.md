@@ -20,7 +20,7 @@ b6382d4ef02edff874bf79375434615fb938dcb7。已通过 [正式 Wang 1.0.11 Mac ARM
 
 状态/计数/监听发送 getter 是本地快照，不代替实时 owner 校验。控制器要求时间戳严格递增，
 共享 MediaDevices 允许非递减。v3 锁文件依据精确公开源码和格式建立；验证时不得更新 pin，
-并校验锁文件字节不变。上述验证仅限精确修复源码和 Mac ARM64。
+并校验锁文件字节不变。精确修复源码亦通过独立 Linux x64 官方定向验证：严格检查及 Source/WBC/native 各 4/4；其他平台和设备另行验证。
 
 性能阶段：FIFO 入队/取出队列索引操作 O(1)，无队列搬移；PCM 块复制/清零仍与字节数线性相关。HighWaterBlocks/CapacityBlocks/RingBytes 为逻辑占用统计，不是运行时堆内存。2048 块压力与批次计时源码见 [性能及提供者验收](docs/Performance.md)，上述压力测试在 Mac ARM64 三种模式通过；性能基准和实测待验证。
 
