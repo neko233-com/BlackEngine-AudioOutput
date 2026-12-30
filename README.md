@@ -28,7 +28,7 @@ discovery or permission prompt.
   No concurrent/lock-free claim.
 
 Public development source/test checkpoint. MediaDevices exact lock commit
-b6382d4ef02edff874bf79375434615fb938dcb7. Qualified official Wang execution pending. No tag. Real OS typed CWANG=0 output provider and
+b6382d4ef02edff874bf79375434615fb938dcb7. No module release tag. Real OS typed CWANG=0 output provider and
 latency/default-switch evidence are a separate phase, not simulated proof.
 
 Readiness/counter/consent getters are local controller snapshots, not a live authority
@@ -36,13 +36,13 @@ check. Every effect independently checks the owner registry. The controller poli
 requires strictly increasing timestamps (shared registry allows nondecreasing).
 The checked-in v3 dependency pin is authored from the exact public source/schema;
 materialize it without update and verify lock bytes unchanged on qualification.
-No source/VM/native test result is claimed until the applicable official compiler passes.
+Exact corrected source has passed [official Wang 1.0.11 Mac ARM64 scoped qualification](docs/Official1011.md): strict ownership and Source/WBC/native 4/4 each. Other targets, benchmark and physical devices remain separate.
 
 Performance checkpoint: FIFO already has O(1) queue-index updates, no queue shifts.
 Each accepted or rendered block copies exact PCM bytes and retired blocks are wiped.
 HighWaterBlocks, CapacityBlocks and RingBytes are logical occupancy/storage counters, not
 process heap evidence. See [performance and provider acceptance](docs/Performance.md) for
-2048-block stress source, monotonic batch benchmark source and pending real allocation/latency proof.
+2048-block deterministic stress tests, monotonic batch benchmark source and pending real allocation/latency proof.
 
 MediaDevices now exposes seven readonly descriptor/payload classes, not exported
 wide/reference value structs. This controller reconstructs its own exact session/device

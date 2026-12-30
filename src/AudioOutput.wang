@@ -128,7 +128,12 @@ pub class OutputController{
         if(!self.running(registry)||destination.Len()!=self.blockBytes){return -1;}
         if(self.used==0){
             if(self.draining){return -2;}
-            for i in 0..self.blockBytes{destination[i]=0;}
+            // Every inactive slot is zero: initial allocation, Start/wipe,
+            // and successful RenderInto retire the entire old slot. With
+            // used==0 the current head is therefore an exact silence block.
+            // Use the checked caller-buffer copy (same as normal delivery)
+            // rather than direct writes through a borrowed parameter.
+            if(!Binary.copy(destination,0,self.pcm,self.head*self.blockBytes,self.blockBytes)){return -1;}
             self.underruns=inc(self.underruns);return 0;
         }
         if(!Binary.copy(destination,0,self.pcm,self.head*self.blockBytes,self.blockBytes)){return -1;}

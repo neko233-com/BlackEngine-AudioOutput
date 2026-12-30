@@ -1,7 +1,6 @@
 # AudioOutput performance and future provider acceptance
 
-Scope: source-checkpoint only; tests and benchmark not yet compiled/executed on a qualified
-official compiler. No actual speaker, device clock, measured performance or RT claim.
+Scope: exact official Mac ARM64 functional qualification Source/WBC/native each 4/4; see [qualification](Official1011.md). Benchmark unexecuted; no actual speaker, device clock, measured performance or RT claim.
 
 ## Queue invariants and work bounds
 Fixed PCM slab, timestamp/sequence arrays, head/used; slot modulo capacity.

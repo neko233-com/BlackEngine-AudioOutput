@@ -1,0 +1,9 @@
+# Official Wang 1.0.11 scoped qualification
+
+Actual focused local Mac ARM64, CWANG=0, experimental in-tree Mach-O provider. No physical endpoint, allocation or throughput benchmark, cross-platform parity, or module release claim.
+
+- Exact corrected `src/AudioOutput.wang` SHA256 `63abe0089b5daf73228c7009676b5131bd20ddf91dfbcd80ec9ae0c8549a8f83`, `tests/AudioOutput.test.wang` SHA256 `4480e0a12430a8a119be3aa777b778357e9a7c25992a1a63645d9401f966026f`.
+- Locked MediaDevices commit `b6382d4ef02edff874bf79375434615fb938dcb7`; exact lock SHA256 `1935a57643bb7e7ac25d40930eff2dc92b8d1d3454688aa009ff2956e3e314d5` unchanged before/after. Git-only path after exact acquisition, transports disabled.
+- Official `v1.0.11` compiler SHA256 `da1e03b7ec26f5a51114ba8cb23aaad987791f16a361fcdc2c4cd2a0422f9f9b`; target receipt SHA256 `7515e74d6a7ef41d7eb8e1fe5eaf632147aa6381407702826cabdab5a163d860`.
+- Strict ownership actual zero diagnostics (`ddef4c9bb9818f3f52a8d59341e38afce93f42d567b469174bf05ce327ab4819`); Source VM 4/4 (`7a18af2216c8a7c1824b2f7b48dfb6a427082506df28cc5ca35c88429e62dcba`), WBC 4/4 (`37d46840acb53ec7d64c82248612f1b98dac6dd0dc95e2610b26a3accd38a86d`), native 4/4 (`3e2a9cec322d76972d794956097f7d63337d5e4a9586ff6eb9c7700279b1d1c9`). Hashes bind exact retained raw test/check output, not performance data.
+- Prior Linux hosted [run 52744361156](https://github.com/neko233-com/BlackEngine-MediaDevices/actions/runs/52744361156) correctly refused direct borrowed destination writes; current fix copies from the preallocated zero inactive head with exact checked Binary.copy. Start/wipe and rendering retire complete slots, no added buffer. Short destination refusal, initial/repeated underrun, wrap, drain and 2048-block FIFO stress exercised; a corrected Linux run is a separate target-specific gate.

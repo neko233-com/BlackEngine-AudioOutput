@@ -15,6 +15,8 @@ fn FifoFullRetryUnderrunAndDrain(){
     const registry=MediaDevices.CreateMockDeviceRegistry(301,identity,3);const lease=registry.Grant();
     const output=AudioOutput.OpenSelected(registry,lease,identity,Format(),2,16);
     Assert(output.Ready());AssertEq(output.Selection(),AudioOutput.ExplicitSelection());Assert(output.Start(registry));
+    const short=Crypto.HexDecodeBytes("aaaa");AssertEq(output.RenderInto(registry,short),-1);AssertEq(Crypto.HexEncode(short),"aaaa");AssertEq(output.Underruns(),0);
+    const initial=Crypto.HexDecodeBytes("aaaaaaaaaaaaaaaa");AssertEq(output.RenderInto(registry,initial),0);AssertEq(Crypto.HexEncode(initial),"0000000000000000");AssertEq(output.Underruns(),1);AssertEq(output.LastRenderedSequence(),0);
     const a=Block(0,1,"0100020003000400");const b=Block(100,2,"0080ff7f0000ffff");const c=Block(200,3,"0500060007000800");
     Assert(output.Offer(registry,a));Assert(output.Offer(registry,b));Assert(!output.Offer(registry,c));
     AssertEq(output.FullRefusals(),1);AssertEq(output.Accepted(),2);
@@ -25,13 +27,13 @@ fn FifoFullRetryUnderrunAndDrain(){
     AssertEq(output.RenderInto(registry,destination),1);AssertEq(Crypto.HexEncode(destination),"0080ff7f0000ffff");
     AssertEq(output.RenderInto(registry,destination),1);AssertEq(Crypto.HexEncode(destination),"0500060007000800");
     AssertEq(output.RenderInto(registry,destination),0);AssertEq(Crypto.HexEncode(destination),"0000000000000000");
-    AssertEq(output.Underruns(),1);AssertEq(output.Rendered(),3);
+    AssertEq(output.Underruns(),2);AssertEq(output.Rendered(),3);
     Assert(output.Offer(registry,Block(300,4,"09000a000b000c00")));
     Assert(output.BeginDrain(registry));Assert(!output.DrainComplete(registry));
     Assert(!output.Offer(registry,Block(400,5,"0d000e000f001000")));
     AssertEq(output.RenderInto(registry,destination),1);AssertEq(Crypto.HexEncode(destination),"09000a000b000c00");
     Assert(output.DrainComplete(registry));AssertEq(output.RenderInto(registry,destination),-2);
-    AssertEq(Crypto.HexEncode(destination),"09000a000b000c00");AssertEq(output.Underruns(),1);
+    AssertEq(Crypto.HexEncode(destination),"09000a000b000c00");AssertEq(output.Underruns(),2);
     Assert(output.Close(registry));Assert(!output.Ready());
 }
 @Test

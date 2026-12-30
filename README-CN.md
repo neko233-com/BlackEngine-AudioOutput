@@ -16,13 +16,13 @@
   同一所有者串行调用，不宣称无锁/线程安全；所有测试为合成 PCM。
 
 当前为公开开发源码及合成测试候选，MediaDevices 锁定精确提交
-b6382d4ef02edff874bf79375434615fb938dcb7，正式 Wang 编译/测试尚未验证；不发布版本标签。真实系统 typed CWANG=0 输出提供者另行验证。
+b6382d4ef02edff874bf79375434615fb938dcb7。已通过 [正式 Wang 1.0.11 Mac ARM64 定向验收](docs/Official1011.md)：严格所有权检查通过，Source/WBC/native 各 4/4（共 12 次测试执行）；不发布版本标签。真实系统 typed CWANG=0 输出提供者另行验证。
 
 状态/计数/监听发送 getter 是本地快照，不代替实时 owner 校验。控制器要求时间戳严格递增，
 共享 MediaDevices 允许非递减。v3 锁文件依据精确公开源码和格式建立；验证时不得更新 pin，
-并校验锁文件字节不变。目前没有正式编译器测试通过的声明。
+并校验锁文件字节不变。上述验证仅限精确修复源码和 Mac ARM64。
 
-性能阶段：FIFO 入队/取出队列索引操作 O(1)，无队列搬移；PCM 块复制/清零仍与字节数线性相关。HighWaterBlocks/CapacityBlocks/RingBytes 为逻辑占用统计，不是运行时堆内存。2048 块压力与批次计时源码见 [性能及提供者验收](docs/Performance.md)，正式编译与实测待验证。
+性能阶段：FIFO 入队/取出队列索引操作 O(1)，无队列搬移；PCM 块复制/清零仍与字节数线性相关。HighWaterBlocks/CapacityBlocks/RingBytes 为逻辑占用统计，不是运行时堆内存。2048 块压力与批次计时源码见 [性能及提供者验收](docs/Performance.md)，上述压力测试在 Mac ARM64 三种模式通过；性能基准和实测待验证。
 
 MediaDevices 现使用只读字段 class 描述符/载荷，而不是导出的宽值结构体。控制器重建独立
 设备会话及格式，Offer 只校验复制调用方字节，不持有借入 AudioBlock。只验证最新正式 Wang
