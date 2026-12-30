@@ -1,10 +1,14 @@
 ---
 name: blackengine-audiooutput
-description: "Plan and qualify BlackEngine bounded audio output and drain lifecycle."
+description: "Use bounded synthetic 48k stereo PCM16 playout with exact device selection, FIFO, underrun, and drain."
 ---
 # BlackEngine-AudioOutput
-Documentation-only repository at this phase; do not guess executable API.
-- Planned pure controller: 48k stereo PCM16LE, explicit selected/default identity, exact owner and generation, bounded FIFO, full refusal, counted underrun silence and explicit drain/close.
-- Real output endpoint is separate. No raw Ptr, no hidden device activation or automatic fallback. Ordinary tests synthetic only.
-- Wait for exact public MediaDevices pin and qualified official Wang; use CWANG=0 and affected strict tests on free standard public hosted runner. No routine local builds.
-- Update this skill with actual signatures, failure contracts, tests and receipts only after source is verified. No production tag or device claim now.
+- Package 0.1.0, src/AudioOutput.wang, dependency MediaDevices exact public commit 24c23a4da590147d5b7b30aed601d0f12dae8fc9 in v3 lock.
+- OpenSelected/OpenDefault both require exact owner lease and matching identity; default host-resolved, not queried or guessed. Start only current session.
+- Offer checks complete PCM format/bytes and monotonic time/sequence. Full refusal does not advance owner cursor; retry after space.
+- RenderInto exact caller-owned preallocated bytes: 1 queued PCM, 0 counted silence, -1 invalid without write, -2 drain complete without write.
+- BeginDrain rejects new data, renders FIFO; DrainComplete then explicit Stop/Close; revoke/pause/stop/close clears local PCM.
+- Caller packs actual AudioSystem interleaved stereo bytes; no raw Ptr/OS bridge.
+- Synthetic tests/AudioOutput.test.wang strict, free public hosted after qualified compiler and dependency. CWANG=0, no device or RT/latency claims.
+
+Current development source checkpoint, not actual compiler/VM/native qualification. Materialize the exact lock without update, verify lock bytes unchanged, and treat local state getters as snapshots rather than permission.

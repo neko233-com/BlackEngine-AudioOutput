@@ -1,0 +1,82 @@
+import "../src/AudioOutput.wang" as AudioOutput;
+import MediaDevices;
+fn Identity(id:string,generation:int64)->MediaDevices.DeviceIdentity{
+    return new MediaDevices.DeviceIdentity{Provider:"mock-audio",Identifier:id,Generation:generation};
+}
+fn Format()->MediaDevices.AudioFormat{
+    return new MediaDevices.AudioFormat{SampleRate:48000,Channels:2,SampleFormat:1,FramesPerBlock:2,ByteCount:8};
+}
+fn Block(time:int64,sequence:int64,hex:string)->MediaDevices.AudioBlock{
+    return new MediaDevices.AudioBlock{Format:Format(),TimestampNanoseconds:time,Sequence:sequence,Bytes:Crypto.HexDecodeBytes(hex)};
+}
+@Test
+fn FifoFullRetryUnderrunAndDrain(){
+    const identity=Identity("speaker-a",1);
+    const registry=MediaDevices.CreateMockDeviceRegistry(301,identity,3);const lease=registry.Grant();
+    const output=AudioOutput.OpenSelected(registry,lease,identity,Format(),2,16);
+    Assert(output.Ready());AssertEq(output.Selection(),AudioOutput.ExplicitSelection());Assert(output.Start(registry));
+    const a=Block(0,1,"0100020003000400");const b=Block(100,2,"0080ff7f0000ffff");const c=Block(200,3,"0500060007000800");
+    Assert(output.Offer(registry,a));Assert(output.Offer(registry,b));Assert(!output.Offer(registry,c));
+    AssertEq(output.FullRefusals(),1);AssertEq(output.Accepted(),2);
+    const destination=Bytes.New(8);
+    AssertEq(output.RenderInto(registry,destination),1);AssertEq(Crypto.HexEncode(destination),"0100020003000400");
+    AssertEq(output.LastRenderedSequence(),1);AssertEq(output.LastRenderedTimestamp(),0);
+    Assert(output.Offer(registry,c));
+    AssertEq(output.RenderInto(registry,destination),1);AssertEq(Crypto.HexEncode(destination),"0080ff7f0000ffff");
+    AssertEq(output.RenderInto(registry,destination),1);AssertEq(Crypto.HexEncode(destination),"0500060007000800");
+    AssertEq(output.RenderInto(registry,destination),0);AssertEq(Crypto.HexEncode(destination),"0000000000000000");
+    AssertEq(output.Underruns(),1);AssertEq(output.Rendered(),3);
+    Assert(output.Offer(registry,Block(300,4,"09000a000b000c00")));
+    Assert(output.BeginDrain(registry));Assert(!output.DrainComplete(registry));
+    Assert(!output.Offer(registry,Block(400,5,"0d000e000f001000")));
+    AssertEq(output.RenderInto(registry,destination),1);AssertEq(Crypto.HexEncode(destination),"09000a000b000c00");
+    Assert(output.DrainComplete(registry));AssertEq(output.RenderInto(registry,destination),-2);
+    AssertEq(Crypto.HexEncode(destination),"09000a000b000c00");AssertEq(output.Underruns(),1);
+    Assert(output.Close(registry));Assert(!output.Ready());
+}
+@Test
+fn ExplicitDefaultIdentityForeignStaleAndExactBudget(){
+    const id=Identity("default-output",7);
+    const registry=MediaDevices.CreateMockDeviceRegistry(401,id,3);const lease=registry.Grant();
+    const foreign=MediaDevices.CreateMockDeviceRegistry(402,id,3);
+    const input=MediaDevices.CreateMockDeviceRegistry(403,Identity("mic",7),2);const inputLease=input.Grant();
+    Assert(!AudioOutput.OpenSelected(input,inputLease,inputLease.Device,Format(),1,8).Ready());
+    Assert(!AudioOutput.OpenDefault(registry,lease,Identity("other",7),Format(),1,8).Ready());
+    Assert(!AudioOutput.OpenDefault(registry,lease,id,Format(),2,15).Ready());
+    const output=AudioOutput.OpenDefault(registry,lease,id,Format(),1,8);
+    Assert(output.Ready());AssertEq(output.Selection(),AudioOutput.DefaultSelection());Assert(output.Start(registry));
+    Assert(output.Offer(registry,Block(100,1,"0100020003000400")));
+    const destination=Crypto.HexDecodeBytes("aaaaaaaaaaaaaaaa");
+    AssertEq(output.RenderInto(foreign,destination),-1);AssertEq(Crypto.HexEncode(destination),"aaaaaaaaaaaaaaaa");
+    Assert(!output.Close(foreign));AssertEq(output.BufferedBlocks(),1);
+    Assert(output.Pause(registry));AssertEq(output.BufferedBlocks(),0);Assert(output.Start(registry));
+    Assert(!output.Offer(registry,Block(100,1,"0100020003000400")));
+    Assert(!output.Offer(registry,Block(101,2,"01000200")));
+    Assert(output.Offer(registry,Block(101,2,"0500060007000800")));
+    Assert(registry.Revoke(lease));AssertEq(output.RenderInto(registry,destination),-1);
+    AssertEq(Crypto.HexEncode(destination),"aaaaaaaaaaaaaaaa");AssertEq(output.BufferedBlocks(),0);Assert(!output.Ready());
+    const replacement=registry.Grant();const next=AudioOutput.OpenSelected(registry,replacement,id,Format(),1,8);
+    Assert(next.Ready());Assert(next.Start(registry));
+    Assert(next.Offer(registry,Block(0,1,"1100120013001400")));
+    AssertEq(next.RenderInto(registry,destination),1);AssertEq(Crypto.HexEncode(destination),"1100120013001400");
+    Assert(!output.Close(registry));Assert(next.Close(registry));
+}
+
+@Test
+fn GenerationAdvanceRequiresFreshSelectedIdentity(){
+    const oldId=Identity("speaker-generation",9);
+    const registry=MediaDevices.CreateMockDeviceRegistry(601,oldId,3);const lease=registry.Grant();
+    const old=AudioOutput.OpenSelected(registry,lease,oldId,Format(),1,8);
+    Assert(old.Ready());Assert(old.Start(registry));Assert(old.Offer(registry,Block(0,1,"0100020003000400")));
+    Assert(registry.AdvanceGeneration());
+    const out=Crypto.HexDecodeBytes("aaaaaaaaaaaaaaaa");
+    AssertEq(old.RenderInto(registry,out),-1);AssertEq(Crypto.HexEncode(out),"aaaaaaaaaaaaaaaa");
+    AssertEq(old.BufferedBlocks(),0);Assert(!old.Ready());
+    Assert(!AudioOutput.OpenSelected(registry,lease,oldId,Format(),1,8).Ready());
+    const freshLease=registry.Grant();AssertEq(freshLease.Device.Generation,10);
+    Assert(!AudioOutput.OpenDefault(registry,freshLease,oldId,Format(),1,8).Ready());
+    const next=AudioOutput.OpenDefault(registry,freshLease,freshLease.Device,Format(),1,8);
+    Assert(next.Ready());Assert(next.Start(registry));Assert(next.Offer(registry,Block(0,1,"0500060007000800")));
+    AssertEq(next.RenderInto(registry,out),1);AssertEq(Crypto.HexEncode(out),"0500060007000800");
+    Assert(next.Stop(registry));Assert(next.Close(registry));
+}

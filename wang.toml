@@ -1,0 +1,9 @@
+[package]
+name = "blackengine-audiooutput"
+version = "0.1.0"
+entry = "src/AudioOutput.wang"
+description = "BlackEngine AudioOutput bounded serial PCM16 mock controller; no OS device provider"
+authors = ["Neko"]
+
+[dependencies]
+MediaDevices = { git = "https://github.com/neko233-com/BlackEngine-MediaDevices", branch = "main" }

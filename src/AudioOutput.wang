@@ -1,0 +1,172 @@
+// Serial mock playout controller. No OS device, callback, clock or transport.
+import MediaDevices;
+import Binary;
+
+pub fn ExplicitSelection()->int32{return 1;}
+pub fn DefaultSelection()->int32{return 2;}
+fn inc(value:int64)->int64{if(value==9223372036854775807){return value;}return value+1;}
+fn sameFormat(a:MediaDevices.AudioFormat,b:MediaDevices.AudioFormat)->bool{
+    return a.SampleRate==b.SampleRate&&a.Channels==b.Channels&&a.SampleFormat==b.SampleFormat&&
+        a.FramesPerBlock==b.FramesPerBlock&&a.ByteCount==b.ByteCount;
+}
+fn sameDevice(a:MediaDevices.DeviceIdentity,b:MediaDevices.DeviceIdentity)->bool{
+    return a.Provider==b.Provider&&a.Identifier==b.Identifier&&a.Generation==b.Generation;
+}
+fn emptySession()->MediaDevices.DeviceSession{
+    return new MediaDevices.DeviceSession{Owner:0,Device:new MediaDevices.DeviceIdentity{Provider:"",Identifier:"",Generation:0},Serial:0,State:0};
+}
+
+pub class OutputController{
+    private session:MediaDevices.DeviceSession;
+    private format:MediaDevices.AudioFormat;
+    private ready:bool;
+    private failure:string;
+    private selection:int32;
+    private pcm:bytes;
+    private timestamps:List<int64>;
+    private sequences:List<int64>;
+    private blockBytes:int32;
+    private capacity:int32;
+    private head:int32;
+    private used:int32;
+    private draining:bool;
+    private lastOfferedTime:int64;
+    private lastOfferedSequence:int64;
+    private renderedTime:int64;
+    private renderedSequence:int64;
+    private accepted:int64;
+    private rendered:int64;
+    private underruns:int64;
+    private full:int64;
+    private rejected:int64;
+
+    fn wipeSlot(slot:int32){
+        const at=slot*self.blockBytes;
+        for i in 0..self.blockBytes{self.pcm[at+i]=0;}
+        self.timestamps.Set(slot,-1);self.sequences.Set(slot,0);
+    }
+    fn wipe(){
+        for i in 0..self.capacity{self.wipeSlot(i);}
+        self.head=0;self.used=0;self.draining=false;self.renderedTime= -1;self.renderedSequence=0;
+    }
+    fn owner(registry:MediaDevices.MockDeviceRegistry)->bool{
+        return self.ready&&registry.RegistryOwner()==self.session.Owner;
+    }
+    fn live(registry:MediaDevices.MockDeviceRegistry)->bool{
+        if(!self.owner(registry)){return false;}
+        if(!registry.IsSessionValid(self.session)||registry.SessionKind(self.session)!=3){
+            self.wipe();self.ready=false;self.failure="SessionRetired";return false;
+        }
+        return true;
+    }
+    fn running(registry:MediaDevices.MockDeviceRegistry)->bool{
+        return self.live(registry)&&registry.SessionState(self.session)==2;
+    }
+    pub fn Ready()->bool{return self.ready;}
+    pub fn Error()->string{return self.failure;}
+    pub fn Selection()->int32{return self.selection;}
+    pub fn BlockBytes()->int32{return self.blockBytes;}
+    pub fn BufferedBlocks()->int32{return self.used;}
+    pub fn Accepted()->int64{return self.accepted;}
+    pub fn Rendered()->int64{return self.rendered;}
+    pub fn Underruns()->int64{return self.underruns;}
+    pub fn FullRefusals()->int64{return self.full;}
+    pub fn Rejected()->int64{return self.rejected;}
+    pub fn LastRenderedTimestamp()->int64{return self.renderedTime;}
+    pub fn LastRenderedSequence()->int64{return self.renderedSequence;}
+
+    pub fn Start(registry:MediaDevices.MockDeviceRegistry)->bool{
+        if(!self.live(registry)){return false;}
+        const state=registry.SessionState(self.session);
+        if(!(state==1||state==3)||!registry.Start(self.session)){return false;}
+        self.wipe();return true;
+    }
+    pub fn Pause(registry:MediaDevices.MockDeviceRegistry)->bool{
+        if(!self.live(registry)||!registry.Pause(self.session)){return false;}
+        self.wipe();return true;
+    }
+    pub fn Stop(registry:MediaDevices.MockDeviceRegistry)->bool{
+        if(!self.live(registry)||!registry.Stop(self.session)){return false;}
+        self.wipe();return true;
+    }
+    pub fn Close(registry:MediaDevices.MockDeviceRegistry)->bool{
+        if(!self.live(registry)){return false;}
+        if(!registry.Close(self.session)){return false;}
+        self.wipe();self.ready=false;self.failure="Closed";return true;
+    }
+    // Accept only an exact negotiated, monotonic block; full queue refuses
+    // newest without changing the accepted sequence, permitting safe retry.
+    pub fn Offer(registry:MediaDevices.MockDeviceRegistry,block:MediaDevices.AudioBlock)->bool{
+        if(!self.running(registry)){return false;}
+        if(self.draining||!MediaDevices.IsValidAudioBlock(block)||!sameFormat(block.Format,self.format)||
+           block.TimestampNanoseconds<=self.lastOfferedTime||block.Sequence<=self.lastOfferedSequence){
+            self.rejected=inc(self.rejected);return false;
+        }
+        if(self.used==self.capacity){self.full=inc(self.full);return false;}
+        // Do not advance owner cursors on a full-queue retryable refusal.
+        if(!registry.AcceptAudioBlock(self.session,block)){self.rejected=inc(self.rejected);return false;}
+        const slot=(self.head+self.used)%self.capacity;
+        if(!Binary.copy(self.pcm,slot*self.blockBytes,block.Bytes,0,self.blockBytes)){return false;}
+        self.timestamps.Set(slot,block.TimestampNanoseconds);self.sequences.Set(slot,block.Sequence);
+        self.used+=1;self.lastOfferedTime=block.TimestampNanoseconds;self.lastOfferedSequence=block.Sequence;
+        self.accepted=inc(self.accepted);return true;
+    }
+    pub fn BeginDrain(registry:MediaDevices.MockDeviceRegistry)->bool{
+        if(!self.running(registry)){return false;}
+        self.draining=true;return true;
+    }
+    pub fn DrainComplete(registry:MediaDevices.MockDeviceRegistry)->bool{
+        return self.running(registry)&&self.draining&&self.used==0;
+    }
+    // 1 copied queued PCM, 0 exact zero PCM for active underrun,
+    // -1 invalid/denied (no destination write), -2 drain complete (no write).
+    pub fn RenderInto(registry:MediaDevices.MockDeviceRegistry,destination:bytes)->int32{
+        if(!self.running(registry)||destination.Len()!=self.blockBytes){return -1;}
+        if(self.used==0){
+            if(self.draining){return -2;}
+            for i in 0..self.blockBytes{destination[i]=0;}
+            self.underruns=inc(self.underruns);return 0;
+        }
+        if(!Binary.copy(destination,0,self.pcm,self.head*self.blockBytes,self.blockBytes)){return -1;}
+        self.renderedTime=self.timestamps.Get(self.head);self.renderedSequence=self.sequences.Get(self.head);
+        self.wipeSlot(self.head);self.head=(self.head+1)%self.capacity;self.used-=1;
+        self.rendered=inc(self.rendered);return 1;
+    }
+}
+
+fn make(session:MediaDevices.DeviceSession,format:MediaDevices.AudioFormat,selection:int32,capacity:int32,size:int32,failure:string)->OutputController{
+    const ts:List<int64> = List.New();const seq:List<int64> = List.New();
+    for i in 0..capacity{ts.Push(-1);seq.Push(0);}
+    const ownedSession=new MediaDevices.DeviceSession{Owner:session.Owner,Device:new MediaDevices.DeviceIdentity{Provider:session.Device.Provider,Identifier:session.Device.Identifier,Generation:session.Device.Generation},Serial:session.Serial,State:session.State};
+    const ownedFormat=new MediaDevices.AudioFormat{SampleRate:format.SampleRate,Channels:format.Channels,SampleFormat:format.SampleFormat,FramesPerBlock:format.FramesPerBlock,ByteCount:format.ByteCount};
+    return new OutputController{session:ownedSession,format:ownedFormat,ready:failure=="",failure:failure,selection:selection,pcm:Bytes.New(size),timestamps:ts,sequences:seq,blockBytes:format.ByteCount as int32,capacity:capacity,head:0,used:0,draining:false,lastOfferedTime:-1,lastOfferedSequence:0,renderedTime:-1,renderedSequence:0,accepted:0,rendered:0,underruns:0,full:0,rejected:0};
+}
+fn invalid(reason:string)->OutputController{
+    const empty=new MediaDevices.AudioFormat{SampleRate:0,Channels:0,SampleFormat:0,FramesPerBlock:0,ByteCount:0};
+    return make(emptySession(),empty,0,0,0,reason);
+}
+fn open(registry:MediaDevices.MockDeviceRegistry,lease:MediaDevices.DevicePermissionLease,identity:MediaDevices.DeviceIdentity,
+        selection:int32,format:MediaDevices.AudioFormat,capacityBlocks:int32,maxRingBytes:int32)->OutputController{
+    if(!sameDevice(lease.Device,identity)||registry.PermissionKind(lease)!=3){return invalid("PermissionOrDirection");}
+    if(!MediaDevices.IsValidAudioFormat(format)||format.SampleRate!=48000||format.Channels!=2||format.SampleFormat!=1){
+        return invalid("UnsupportedFormat");
+    }
+    if(capacityBlocks<1||capacityBlocks>256||maxRingBytes<1||
+       format.ByteCount>(maxRingBytes as int64)/(capacityBlocks as int64)){return invalid("RingLimit");}
+    const session=registry.Open(lease);
+    if(session.Serial<=0){return invalid("SessionOpenFailed");}
+    if(registry.SessionKind(session)!=3||!sameDevice(session.Device,identity)){
+        registry.Close(session);return invalid("SessionOpenFailed");
+    }
+    const size=(format.ByteCount*(capacityBlocks as int64)) as int32;
+    return make(session,format,selection,capacityBlocks,size,"");
+}
+// Explicit selected identity must match the owner-issued lease exactly.
+pub fn OpenSelected(registry:MediaDevices.MockDeviceRegistry,lease:MediaDevices.DevicePermissionLease,selected:MediaDevices.DeviceIdentity,format:MediaDevices.AudioFormat,capacityBlocks:int32,maxRingBytes:int32)->OutputController{
+    return open(registry,lease,selected,1,format,capacityBlocks,maxRingBytes);
+}
+// The host has resolved its default; the mock cannot discover or substitute
+// the OS default. Exact identity+lease must match; never fallback silently.
+pub fn OpenDefault(registry:MediaDevices.MockDeviceRegistry,lease:MediaDevices.DevicePermissionLease,hostDefault:MediaDevices.DeviceIdentity,format:MediaDevices.AudioFormat,capacityBlocks:int32,maxRingBytes:int32)->OutputController{
+    return open(registry,lease,hostDefault,2,format,capacityBlocks,maxRingBytes);
+}
