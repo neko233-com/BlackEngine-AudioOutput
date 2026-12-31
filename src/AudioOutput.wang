@@ -179,3 +179,262 @@ pub fn OpenSelected(registry:MediaDevices.MockDeviceRegistry,lease:MediaDevices.
 pub fn OpenDefault(registry:MediaDevices.MockDeviceRegistry,lease:MediaDevices.DevicePermissionLease,hostDefault:MediaDevices.DeviceIdentity,format:MediaDevices.AudioFormat,capacityBlocks:int32,maxRingBytes:int32)->OutputController{
     return open(registry,lease,hostDefault,2,format,capacityBlocks,maxRingBytes);
 }
+
+// Independently usable provider metadata and route admission. This is not an
+// OS provider, a replacement for the PCM16 ring above, or a playback claim.
+pub enum EnumAudioOutputRouteRole {
+    Unknown = 0, GameMedia = 1, Communications = 2, SystemEffects = 3
+}
+
+pub enum EnumAudioOutputAvailability {
+    Unknown = 0, Absent = 1, Available = 2, QueryFailed = 3
+}
+
+pub enum EnumAudioPcmEncoding {
+    Unknown = 0, IntegerPcm = 1, FloatingPointPcm = 2
+}
+
+pub enum EnumAudioHardwareFormatOrigin {
+    Unknown = 0, NominalReported = 1, ActualFormatReported = 2
+}
+
+pub enum EnumAudioFormatConversionRequirement {
+    Unknown = 0, NoFormatChangeRequired = 1, FormatChangeRequired = 2
+}
+
+// Scalar description only. Known zero valid bits means integer precision was
+// not reported, or (for floating point) integer valid bits do not apply.
+// Unknown format is canonical: every numeric field zero, encoding Unknown.
+pub class AudioPcmFormat {
+    readonly Known: bool;
+    readonly SampleRate: int32;
+    readonly Channels: int32;
+    readonly Encoding: EnumAudioPcmEncoding;
+    readonly ContainerBits: int32;
+    readonly ValidBits: int32;
+}
+
+pub fn IsValidAudioPcmFormat(format: AudioPcmFormat) -> bool {
+    if (!format.Known) {
+        return format.SampleRate == 0 && format.Channels == 0 &&
+            format.Encoding == EnumAudioPcmEncoding.Unknown &&
+            format.ContainerBits == 0 && format.ValidBits == 0;
+    }
+    // Metadata bounds only, never promise a device or the existing ring
+    // supports these rates, channels, encodings or sample containers.
+    if (format.SampleRate < 8000 || format.SampleRate > 768000 ||
+        format.Channels < 1 || format.Channels > 32) { return false; }
+    if (format.Encoding == EnumAudioPcmEncoding.IntegerPcm) {
+        return (format.ContainerBits == 8 || format.ContainerBits == 16 ||
+            format.ContainerBits == 24 || format.ContainerBits == 32) &&
+            format.ValidBits >= 0 && format.ValidBits <= format.ContainerBits;
+    }
+    if (format.Encoding == EnumAudioPcmEncoding.FloatingPointPcm) {
+        return (format.ContainerBits == 32 || format.ContainerBits == 64) &&
+            format.ValidBits == 0;
+    }
+    return false;
+}
+
+// Distinct source, shared system mix, negotiated stream and reported hardware
+// metadata. ActualFormatReported describes an externally reported PCM
+// format, not measured clock rate or hardware playback. A host must establish
+// separate evidence for actual hardware format/clock and conversion.
+pub class AudioOutputFormatProvenance {
+    readonly Source: AudioPcmFormat;
+    readonly SharedMix: AudioPcmFormat;
+    readonly NegotiatedStream: AudioPcmFormat;
+    readonly Hardware: AudioPcmFormat;
+    readonly HardwareOrigin: EnumAudioHardwareFormatOrigin;
+}
+
+pub fn IsValidAudioOutputFormatProvenance(provenance: AudioOutputFormatProvenance) -> bool {
+    if (!IsValidAudioPcmFormat(provenance.Source) || !provenance.Source.Known ||
+        !IsValidAudioPcmFormat(provenance.SharedMix) ||
+        !IsValidAudioPcmFormat(provenance.NegotiatedStream) || !provenance.NegotiatedStream.Known ||
+        !IsValidAudioPcmFormat(provenance.Hardware)) { return false; }
+    if (provenance.HardwareOrigin == EnumAudioHardwareFormatOrigin.Unknown) {
+        return !provenance.Hardware.Known;
+    }
+    return provenance.Hardware.Known &&
+        (provenance.HardwareOrigin == EnumAudioHardwareFormatOrigin.NominalReported ||
+            provenance.HardwareOrigin == EnumAudioHardwareFormatOrigin.ActualFormatReported);
+}
+
+// Required format conversion, not actual conversion/DSP execution or actual
+// hardware quality. An unreported valid-bit precision stays unknown.
+pub fn SourceToNegotiatedConversionRequirement(provenance: AudioOutputFormatProvenance) -> EnumAudioFormatConversionRequirement {
+    if (!IsValidAudioOutputFormatProvenance(provenance)) {
+        return EnumAudioFormatConversionRequirement.Unknown;
+    }
+    const source = provenance.Source;
+    const stream = provenance.NegotiatedStream;
+    if (source.SampleRate != stream.SampleRate || source.Channels != stream.Channels ||
+        source.Encoding != stream.Encoding || source.ContainerBits != stream.ContainerBits) {
+        return EnumAudioFormatConversionRequirement.FormatChangeRequired;
+    }
+    if (source.Encoding == EnumAudioPcmEncoding.IntegerPcm) {
+        if (source.ValidBits == 0 || stream.ValidBits == 0) {
+            return EnumAudioFormatConversionRequirement.Unknown;
+        }
+        if (source.ValidBits != stream.ValidBits) {
+            return EnumAudioFormatConversionRequirement.FormatChangeRequired;
+        }
+    }
+    return EnumAudioFormatConversionRequirement.NoFormatChangeRequired;
+}
+
+// Delivered by a separately qualified owner/provider. RouteIdentity is an
+// opaque provider-scoped token, not a native handle or permission grant.
+pub class AudioOutputRouteObservation {
+    readonly Provider: string;
+    readonly ActorIncarnation: int64;
+    readonly Role: EnumAudioOutputRouteRole;
+    readonly ObservationSequence: int64;
+    readonly Availability: EnumAudioOutputAvailability;
+    readonly RouteIdentity: string;
+    readonly NegotiatedStream: AudioPcmFormat;
+}
+
+// Single control actor. No OS calls, no runtime callback registration or
+// queue operation, no sample retention, no concurrent/real-time guarantee.
+pub class AudioOutputRouteTracker {
+    private Provider: string;
+    private ActorIncarnation: int64;
+    private CurrentAvailability: EnumAudioOutputAvailability;
+    private CurrentRouteIdentity: string;
+    private CurrentGeneration: int64;
+    private LastObservationSequence: int64;
+    private Exhausted: bool;
+    private Retired: bool;
+    private StreamKnown: bool;
+    private StreamSampleRate: int32;
+    private StreamChannels: int32;
+    private StreamEncoding: EnumAudioPcmEncoding;
+    private StreamContainerBits: int32;
+    private StreamValidBits: int32;
+
+    pub fn IsConfigured() -> bool {
+        return self.Provider.Len() > 0 && self.Provider.Len() <= 128 &&
+            self.ActorIncarnation > 0 && !self.Exhausted && !self.Retired;
+    }
+    pub fn Availability() -> EnumAudioOutputAvailability { return self.CurrentAvailability; }
+    pub fn IsAvailable() -> bool {
+        return self.IsConfigured() && self.CurrentAvailability == EnumAudioOutputAvailability.Available;
+    }
+    pub fn RouteGeneration() -> int64 { return self.CurrentGeneration; }
+    pub fn LastAcceptedObservationSequence() -> int64 { return self.LastObservationSequence; }
+    pub fn HasNegotiatedStream() -> bool { return self.IsAvailable() && self.StreamKnown; }
+    pub fn CounterExhausted() -> bool { return self.Exhausted; }
+    pub fn IsRetired() -> bool { return self.Retired; }
+
+    fn MatchesStream(format: AudioPcmFormat) -> bool {
+        return format.Known == self.StreamKnown && format.SampleRate == self.StreamSampleRate &&
+            format.Channels == self.StreamChannels && format.Encoding == self.StreamEncoding &&
+            format.ContainerBits == self.StreamContainerBits && format.ValidBits == self.StreamValidBits;
+    }
+
+    fn ClearRoute() {
+        self.CurrentRouteIdentity = "";
+        self.StreamKnown = false;
+        self.StreamSampleRate = 0;
+        self.StreamChannels = 0;
+        self.StreamEncoding = EnumAudioPcmEncoding.Unknown;
+        self.StreamContainerBits = 0;
+        self.StreamValidBits = 0;
+    }
+
+    // Explicit terminal owner-side retirement. A replacement tracker must
+    // receive a different nonreused positive incarnation from its provider.
+    // This prevents matching route tokens and generations across lifetimes.
+    pub fn Retire(provider: string, incarnation: int64, generation: int64) -> bool {
+        if (!self.IsConfigured() || provider != self.Provider ||
+            incarnation != self.ActorIncarnation || generation != self.CurrentGeneration) { return false; }
+        self.Retired = true;
+        self.CurrentAvailability = EnumAudioOutputAvailability.Unknown;
+        self.ClearRoute();
+        return true;
+    }
+
+    // True means admitted game/media observation (including an identical
+    // observation). False for foreign, communications/system-effects,
+    // malformed, stale control sequence or exhausted input; none invents a route.
+    // Provider game/media observation sequences must strictly increase for
+    // this actor lifetime. Other roles and malformed input consume no sequence.
+    // QueryFailed is not
+    // Absent: it explicitly retires callback admission until fresh evidence.
+    pub fn Observe(observation: AudioOutputRouteObservation) -> bool {
+        if (!self.IsConfigured() || observation.Provider != self.Provider ||
+            observation.ActorIncarnation != self.ActorIncarnation ||
+            observation.Role != EnumAudioOutputRouteRole.GameMedia ||
+            observation.ObservationSequence <= self.LastObservationSequence ||
+            !IsValidAudioPcmFormat(observation.NegotiatedStream)) { return false; }
+        const status = observation.Availability;
+        const stream = observation.NegotiatedStream;
+        if (status == EnumAudioOutputAvailability.Available) {
+            if (observation.RouteIdentity.Len() == 0 || observation.RouteIdentity.Len() > 256) { return false; }
+        } else {
+            if (status != EnumAudioOutputAvailability.Absent &&
+                status != EnumAudioOutputAvailability.QueryFailed) { return false; }
+            if (observation.RouteIdentity.Len() != 0 || stream.Known) { return false; }
+        }
+        // A maximum control sequence cannot be followed by a later
+        // observation. Terminal invalidation prevents old callbacks surviving
+        // a counter wrap or a silent actor/stream restart.
+        if (observation.ObservationSequence == 9223372036854775807) {
+            self.Exhausted = true;
+            self.CurrentAvailability = EnumAudioOutputAvailability.Unknown;
+            self.ClearRoute();
+            return false;
+        }
+        if (status == self.CurrentAvailability &&
+            observation.RouteIdentity == self.CurrentRouteIdentity && self.MatchesStream(stream)) {
+            self.LastObservationSequence = observation.ObservationSequence;
+            return true;
+        }
+        // Never wrap an epoch or leave old callback admission alive after
+        // exhaustion. This is terminal and must be retired by the owner.
+        if (self.CurrentGeneration == 9223372036854775807) {
+            self.Exhausted = true;
+            self.CurrentAvailability = EnumAudioOutputAvailability.Unknown;
+            self.ClearRoute();
+            return false;
+        }
+        self.CurrentGeneration += 1;
+        self.LastObservationSequence = observation.ObservationSequence;
+        self.CurrentAvailability = status;
+        self.CurrentRouteIdentity = observation.RouteIdentity;
+        self.StreamKnown = stream.Known;
+        self.StreamSampleRate = stream.SampleRate;
+        self.StreamChannels = stream.Channels;
+        self.StreamEncoding = stream.Encoding;
+        self.StreamContainerBits = stream.ContainerBits;
+        self.StreamValidBits = stream.ValidBits;
+        return true;
+    }
+
+    // Metadata admission only. Never accepts no-route, unknown format,
+    // foreign provider, stale epoch, changed format, unknown integer sample
+    // precision or wrong identity.
+    pub fn CanAcceptRouteCallback(provider: string, incarnation: int64, routeIdentity: string, generation: int64,
+        format: AudioPcmFormat) -> bool {
+        return self.HasNegotiatedStream() && provider == self.Provider && incarnation == self.ActorIncarnation &&
+            routeIdentity == self.CurrentRouteIdentity && generation > 0 &&
+            generation == self.CurrentGeneration && IsValidAudioPcmFormat(format) &&
+            format.Known &&
+            (format.Encoding != EnumAudioPcmEncoding.IntegerPcm || format.ValidBits > 0) &&
+            self.MatchesStream(format);
+    }
+}
+
+// The provider owns incarnation allocation and must never reuse one for a
+// replacement tracker. No global counter or hidden allocation is implied.
+pub fn CreateAudioOutputRouteTracker(provider: string, incarnation: int64) -> AudioOutputRouteTracker {
+    return new AudioOutputRouteTracker {
+        Provider: provider, ActorIncarnation: incarnation, CurrentAvailability: EnumAudioOutputAvailability.Unknown,
+        CurrentRouteIdentity: "", CurrentGeneration: 0, LastObservationSequence: 0, Exhausted: false, Retired: false,
+        StreamKnown: false, StreamSampleRate: 0, StreamChannels: 0,
+        StreamEncoding: EnumAudioPcmEncoding.Unknown, StreamContainerBits: 0,
+        StreamValidBits: 0
+    };
+}

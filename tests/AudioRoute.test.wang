@@ -1,0 +1,179 @@
+import "../src/AudioOutput.wang" as AudioOutput;
+
+fn PcmFormat(rate: int32, channels: int32, containerBits: int32, validBits: int32,
+    encoding: AudioOutput.EnumAudioPcmEncoding) -> AudioOutput.AudioPcmFormat {
+    return new AudioOutput.AudioPcmFormat {
+        Known: true, SampleRate: rate, Channels: channels, Encoding: encoding,
+        ContainerBits: containerBits, ValidBits: validBits
+    };
+}
+
+fn UnknownFormat() -> AudioOutput.AudioPcmFormat {
+    return new AudioOutput.AudioPcmFormat {
+        Known: false, SampleRate: 0, Channels: 0, Encoding: AudioOutput.EnumAudioPcmEncoding.Unknown,
+        ContainerBits: 0, ValidBits: 0
+    };
+}
+
+fn RouteObservation(provider: string, incarnation: int64, role: AudioOutput.EnumAudioOutputRouteRole,
+    sequence: int64, availability: AudioOutput.EnumAudioOutputAvailability,
+    route: string, format: AudioOutput.AudioPcmFormat) -> AudioOutput.AudioOutputRouteObservation {
+    const owned = new AudioOutput.AudioPcmFormat {
+        Known: format.Known, SampleRate: format.SampleRate, Channels: format.Channels,
+        Encoding: format.Encoding, ContainerBits: format.ContainerBits, ValidBits: format.ValidBits
+    };
+    return new AudioOutput.AudioOutputRouteObservation {
+        Provider: provider, ActorIncarnation: incarnation, Role: role, ObservationSequence: sequence,
+        Availability: availability, RouteIdentity: route, NegotiatedStream: owned
+    };
+}
+
+@Test
+fn GameMediaRouteChangeRetiresOldCallbackWithoutLosingPresence() {
+    const media = AudioOutput.EnumAudioOutputRouteRole.GameMedia;
+    const communications = AudioOutput.EnumAudioOutputRouteRole.Communications;
+    const effects = AudioOutput.EnumAudioOutputRouteRole.SystemEffects;
+    const available = AudioOutput.EnumAudioOutputAvailability.Available;
+    const pcm = AudioOutput.EnumAudioPcmEncoding.IntegerPcm;
+    const rate48 = PcmFormat(48000, 2, 16, 16, pcm);
+    const rate44 = PcmFormat(44100, 2, 16, 16, pcm);
+    const actor = AudioOutput.CreateAudioOutputRouteTracker("ProviderA", 1);
+    Assert(actor.IsConfigured());
+    Assert(!actor.IsAvailable());
+    AssertEq(actor.RouteGeneration(), 0);
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 1, available, "RouteA", rate48)));
+    Assert(actor.IsAvailable());Assert(actor.HasNegotiatedStream());
+    AssertEq(actor.RouteGeneration(), 1);
+    Assert(actor.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 1, rate48));
+    Assert(!actor.Observe(RouteObservation("ProviderA", 1, communications, 2, available, "RouteComm", rate44)));
+    Assert(!actor.Observe(RouteObservation("ProviderA", 1, effects, 2, available, "RouteEffects", rate44)));
+    AssertEq(actor.RouteGeneration(), 1);AssertEq(actor.LastAcceptedObservationSequence(), 1);
+    Assert(actor.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 1, rate48));
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 2, available, "RouteB", rate44)));
+    Assert(actor.IsAvailable());AssertEq(actor.RouteGeneration(), 2);
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 1, rate48));
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteB", 1, rate44));
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteB", 2, rate48));
+    Assert(!actor.CanAcceptRouteCallback("Foreign", 1, "RouteB", 2, rate44));
+    Assert(actor.CanAcceptRouteCallback("ProviderA", 1, "RouteB", 2, rate44));
+    // Delayed control observation cannot reopen the retired route.
+    Assert(!actor.Observe(RouteObservation("ProviderA", 1, media, 1, available, "RouteA", rate48)));
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 3, available, "RouteB", rate44)));
+    AssertEq(actor.RouteGeneration(), 2);AssertEq(actor.LastAcceptedObservationSequence(), 3);
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 4, available, "RouteB", rate48)));
+    Assert(actor.IsAvailable());AssertEq(actor.RouteGeneration(), 3);
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteB", 2, rate44));
+    Assert(actor.CanAcceptRouteCallback("ProviderA", 1, "RouteB", 3, rate48));
+    const unknownPrecision = PcmFormat(48000, 2, 16, 0, pcm);
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 5, available, "RouteB", unknownPrecision)));
+    Assert(actor.HasNegotiatedStream());AssertEq(actor.RouteGeneration(), 4);
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteB", 4, unknownPrecision));
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 6, available, "RouteB", rate48)));
+    Assert(actor.CanAcceptRouteCallback("ProviderA", 1, "RouteB", 5, rate48));
+    Assert(!actor.Retire("ProviderA", 2, 5));
+    Assert(!actor.Retire("ProviderA", 1, 4));
+    Assert(actor.Retire("ProviderA", 1, 5));Assert(actor.IsRetired());
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteB", 5, rate48));
+    Assert(!actor.Observe(RouteObservation("ProviderA", 1, media, 7, available, "RouteA", rate48)));
+    const replacement = AudioOutput.CreateAudioOutputRouteTracker("ProviderA", 2);
+    Assert(!replacement.Observe(RouteObservation("ProviderA", 1, media, 1, available, "RouteA", rate48)));
+    Assert(replacement.Observe(RouteObservation("ProviderA", 2, media, 1, available, "RouteA", rate48)));
+    AssertEq(replacement.RouteGeneration(), 1);
+    Assert(!replacement.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 1, rate48));
+    Assert(replacement.CanAcceptRouteCallback("ProviderA", 2, "RouteA", 1, rate48));
+}
+
+@Test
+fn RouteFailureAbsenceAndUnknownFormatNeverFabricateCallbacks() {
+    const media = AudioOutput.EnumAudioOutputRouteRole.GameMedia;
+    const available = AudioOutput.EnumAudioOutputAvailability.Available;
+    const absent = AudioOutput.EnumAudioOutputAvailability.Absent;
+    const failed = AudioOutput.EnumAudioOutputAvailability.QueryFailed;
+    const pcm = AudioOutput.EnumAudioPcmEncoding.IntegerPcm;
+    const format = PcmFormat(48000, 2, 16, 16, pcm);
+    const unknown = UnknownFormat();
+    const invalidActor = AudioOutput.CreateAudioOutputRouteTracker("ProviderA", 0);
+    Assert(!invalidActor.IsConfigured());
+    const actor = AudioOutput.CreateAudioOutputRouteTracker("ProviderA", 1);
+    Assert(actor.Availability() == AudioOutput.EnumAudioOutputAvailability.Unknown);
+    Assert(!actor.Observe(RouteObservation("ProviderA", 1, media, 0, available, "RouteA", format)));
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 1, available, "RouteA", unknown)));
+    Assert(actor.IsAvailable());Assert(!actor.HasNegotiatedStream());
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 1, unknown));
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 1, format));
+    Assert(!actor.Observe(RouteObservation("ProviderA", 1, media, 2, absent, "RouteA", unknown)));
+    Assert(!actor.Observe(RouteObservation("ProviderA", 1, media, 2, absent, "", format)));
+    Assert(!actor.Observe(RouteObservation("Foreign", 1, media, 2, failed, "", unknown)));
+    const invalid = PcmFormat(48000, 2, 16, 24, pcm);
+    Assert(!actor.Observe(RouteObservation("ProviderA", 1, media, 2, available, "RouteA", invalid)));
+    AssertEq(actor.RouteGeneration(), 1);AssertEq(actor.LastAcceptedObservationSequence(), 1);
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 2, failed, "", unknown)));
+    Assert(!actor.IsAvailable());Assert(actor.Availability() == failed);AssertEq(actor.RouteGeneration(), 2);
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 1, format));
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 3, available, "RouteA", format)));
+    Assert(actor.IsAvailable());AssertEq(actor.RouteGeneration(), 3);
+    Assert(actor.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 3, format));
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 4, absent, "", unknown)));
+    Assert(!actor.IsAvailable());Assert(actor.Availability() == absent);AssertEq(actor.RouteGeneration(), 4);
+    Assert(!actor.CanAcceptRouteCallback("ProviderA", 1, "RouteA", 3, format));
+    Assert(actor.Observe(RouteObservation("ProviderA", 1, media, 5, absent, "", unknown)));
+    AssertEq(actor.RouteGeneration(), 4);AssertEq(actor.LastAcceptedObservationSequence(), 5);
+    Assert(!actor.CounterExhausted());
+    const exhausted = AudioOutput.CreateAudioOutputRouteTracker("ProviderA", 3);
+    Assert(exhausted.Observe(RouteObservation("ProviderA", 3, media, 1, available, "RouteA", format)));
+    Assert(!exhausted.Observe(RouteObservation("ProviderA", 3, media, 9223372036854775807, available, "RouteA", format)));
+    Assert(exhausted.CounterExhausted());Assert(!exhausted.IsAvailable());
+    Assert(!exhausted.CanAcceptRouteCallback("ProviderA", 3, "RouteA", 1, format));
+}
+
+@Test
+fn SourceMixNegotiatedAndHardwareFormatProvenanceRemainSeparate() {
+    const pcm = AudioOutput.EnumAudioPcmEncoding.IntegerPcm;
+    const floatPcm = AudioOutput.EnumAudioPcmEncoding.FloatingPointPcm;
+    const required = AudioOutput.EnumAudioFormatConversionRequirement.FormatChangeRequired;
+    const unchanged = AudioOutput.EnumAudioFormatConversionRequirement.NoFormatChangeRequired;
+    const uncertain = AudioOutput.EnumAudioFormatConversionRequirement.Unknown;
+    const noHardware = AudioOutput.EnumAudioHardwareFormatOrigin.Unknown;
+    const nominal = AudioOutput.EnumAudioHardwareFormatOrigin.NominalReported;
+    const source = PcmFormat(96000, 2, 32, 24, pcm);
+    const mix = PcmFormat(48000, 2, 32, 0, floatPcm);
+    const negotiated = PcmFormat(44100, 2, 32, 24, pcm);
+    const unknown = UnknownFormat();
+    const evidence = new AudioOutput.AudioOutputFormatProvenance {
+        Source: source, SharedMix: mix, NegotiatedStream: negotiated, Hardware: unknown, HardwareOrigin: noHardware
+    };
+    Assert(AudioOutput.IsValidAudioOutputFormatProvenance(evidence));
+    AssertEq(evidence.Source.SampleRate, 96000);AssertEq(evidence.Source.ValidBits, 24);
+    AssertEq(evidence.SharedMix.SampleRate, 48000);AssertEq(evidence.NegotiatedStream.SampleRate, 44100);
+    Assert(!evidence.Hardware.Known);
+    Assert(AudioOutput.SourceToNegotiatedConversionRequirement(evidence) == required);
+    const hardware = PcmFormat(44100, 2, 32, 16, pcm);
+    const reported = new AudioOutput.AudioOutputFormatProvenance {
+        Source: source, SharedMix: mix, NegotiatedStream: negotiated, Hardware: hardware, HardwareOrigin: nominal
+    };
+    Assert(AudioOutput.IsValidAudioOutputFormatProvenance(reported));
+    AssertEq(reported.Hardware.ValidBits, 16);AssertEq(reported.NegotiatedStream.ValidBits, 24);
+    Assert(AudioOutput.SourceToNegotiatedConversionRequirement(reported) == required);
+    const invalid = new AudioOutput.AudioOutputFormatProvenance {
+        Source: source, SharedMix: mix, NegotiatedStream: negotiated, Hardware: hardware, HardwareOrigin: noHardware
+    };
+    Assert(!AudioOutput.IsValidAudioOutputFormatProvenance(invalid));
+    Assert(AudioOutput.SourceToNegotiatedConversionRequirement(invalid) == uncertain);
+    const inventedActual = new AudioOutput.AudioOutputFormatProvenance {
+        Source: source, SharedMix: mix, NegotiatedStream: negotiated, Hardware: unknown,
+        HardwareOrigin: AudioOutput.EnumAudioHardwareFormatOrigin.ActualFormatReported
+    };
+    Assert(!AudioOutput.IsValidAudioOutputFormatProvenance(inventedActual));
+    const same = new AudioOutput.AudioOutputFormatProvenance {
+        Source: source, SharedMix: unknown, NegotiatedStream: source, Hardware: unknown, HardwareOrigin: noHardware
+    };
+    Assert(AudioOutput.SourceToNegotiatedConversionRequirement(same) == unchanged);
+    const precisionUnknown = PcmFormat(96000, 2, 32, 0, pcm);
+    const uncertainBits = new AudioOutput.AudioOutputFormatProvenance {
+        Source: source, SharedMix: unknown, NegotiatedStream: precisionUnknown, Hardware: unknown, HardwareOrigin: noHardware
+    };
+    Assert(AudioOutput.SourceToNegotiatedConversionRequirement(uncertainBits) == uncertain);
+    Assert(!AudioOutput.IsValidAudioPcmFormat(PcmFormat(96000, 2, 16, 24, pcm)));
+    Assert(!AudioOutput.IsValidAudioPcmFormat(PcmFormat(96000, 2, 32, 24, floatPcm)));
+    Assert(AudioOutput.IsValidAudioPcmFormat(PcmFormat(192000, 8, 24, 24, pcm)));
+}
